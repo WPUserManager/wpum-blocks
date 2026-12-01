@@ -59,6 +59,7 @@ class WPUM_Blocks {
 		add_action( 'wp_loaded', array( $this, 'register_block_attrs' ), 100 );
 		add_action( 'rest_api_init', array( $this, 'register_roles_route' ) );
 		add_action( 'render_block', array( $this, 'maybe_restrict_content' ), 10, 2 );
+		add_filter( 'get_the_excerpt', array( $this, 'maybe_restrict_excerpt' ), 11, 2 );
 		add_action( 'widget_display_callback', array( $this, 'maybe_restrict_widget' ), 10, 3 );
 		add_action( 'widget_update_callback', array( $this, 'update_legacy_widget' ), 10, 2 );
 	}
@@ -140,14 +141,14 @@ class WPUM_Blocks {
 	 * @return string $block_content Modified Block Content.
 	 */
 	public function maybe_restrict_content( $block_content, $block ) {
-		if ( ( ( is_admin() && isset( $_GET['action'] ) && $_GET['action'] === 'edit' ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST && isset( $_GET['context'] ) && $_GET['context'] === 'edit' ) ) && $this->current_user_can_edit() ) {
+		if ( $this->is_editor_request() && $this->current_user_can_edit() ) {
 			// Always show the block content in the editor
 			return $block_content;
 		}
 
 		$attrs = $block['attrs'];
 
-		if ( empty( $attrs ) ) {
+		if ( empty( $attrs ) || ! $this->is_restricted( $attrs ) ) {
 			return $block_content;
 		}
 
@@ -156,20 +157,31 @@ class WPUM_Blocks {
 			$show_message = false;
 		}
 
+		return $show_message ? $this->get_restricted_message() : '';
+	}
+
+	/**
+	 * Whether a block's restriction settings hide it from the current user.
+	 *
+	 * @param array $attrs Block attributes.
+	 *
+	 * @return bool
+	 */
+	protected function is_restricted( $attrs ) {
 		if ( isset( $attrs['wpum_restrict_state_in'] ) && $attrs['wpum_restrict_state_in'] && ! is_user_logged_in() ) {
-			return $show_message ? $this->get_restricted_message() : '';
+			return true;
 		}
 
 		if ( ! empty( $attrs['wpum_restrict_state'] ) && 'in' === $attrs['wpum_restrict_state'] && ! is_user_logged_in() ) {
-			return $show_message ? $this->get_restricted_message() : '';
+			return true;
 		}
 
 		if ( ! empty( $attrs['wpum_restrict_state'] ) && 'out' === $attrs['wpum_restrict_state'] && is_user_logged_in() ) {
-			return $show_message ? $this->get_restricted_message() : '';
+			return true;
 		}
 
 		if ( ! isset( $attrs['wpum_restrict_type'] ) ) {
-			return $block_content;
+			return false;
 		}
 
 		if ( 'wpum_restrict_type_role' === $attrs['wpum_restrict_type'] ) {
@@ -177,7 +189,7 @@ class WPUM_Blocks {
 			$allowed_roles = array_map( 'trim', $allowed_roles );
 			$current_user  = wp_get_current_user();
 			if ( is_user_logged_in() && array_intersect( wpum_get_user_access_roles( $current_user ), $allowed_roles ) ) {
-				return $block_content;
+				return false;
 			}
 		}
 
@@ -185,11 +197,117 @@ class WPUM_Blocks {
 			$allowed_users = empty( $attrs['wpum_restrict_users'] ) || ! is_array( $attrs['wpum_restrict_users'] ) ? array() : $attrs['wpum_restrict_users'];
 			$allowed_users = array_map( 'trim', $allowed_users );
 			if ( is_user_logged_in() && in_array( wp_get_current_user()->ID, $allowed_users ) ) {
-				return $block_content;
+				return false;
 			}
 		}
 
-		return $show_message ? $this->get_restricted_message() : '';
+		return true;
+	}
+
+	/**
+	 * Whether this request is the block editor loading a post.
+	 *
+	 * @return bool
+	 */
+	protected function is_editor_request() {
+		return ( is_admin() && isset( $_GET['action'] ) && $_GET['action'] === 'edit' ) || ( defined( 'REST_REQUEST' ) && REST_REQUEST && isset( $_GET['context'] ) && $_GET['context'] === 'edit' );
+	}
+
+	/**
+	 * Build the automatic excerpt without the blocks the current user can't see.
+	 *
+	 * WordPress renders the inner blocks of Group and Columns blocks one by one
+	 * when it builds an automatic excerpt (excerpt_remove_blocks()), so the
+	 * wrapper's render_block filter never runs and its restriction is skipped.
+	 * The excerpt feeds the REST API, RSS and Atom feeds, search results and
+	 * the Post Excerpt block.
+	 *
+	 * @param string           $excerpt The excerpt.
+	 * @param WP_Post|int|null $post    The post.
+	 *
+	 * @return string
+	 */
+	public function maybe_restrict_excerpt( $excerpt, $post = null ) {
+		$post = get_post( $post );
+
+		if ( ! $post instanceof WP_Post || '' !== trim( $post->post_excerpt ) ) {
+			// A hand-written excerpt is the author's choice.
+			return $excerpt;
+		}
+
+		if ( false === strpos( $post->post_content, 'wpum_restrict' ) || ! has_blocks( $post->post_content ) || post_password_required( $post ) ) {
+			return $excerpt;
+		}
+
+		if ( $this->is_editor_request() && current_user_can( 'edit_post', $post->ID ) ) {
+			return $excerpt;
+		}
+
+		$removed = false;
+		$blocks  = $this->remove_restricted_blocks( parse_blocks( $post->post_content ), $removed );
+
+		if ( ! $removed ) {
+			return $excerpt;
+		}
+
+		$filtered               = clone $post;
+		$filtered->post_content = serialize_blocks( $blocks );
+		$filtered->filter       = 'raw';
+
+		return wp_trim_excerpt( '', $filtered );
+	}
+
+	/**
+	 * Remove the blocks the current user can't see, with everything inside them.
+	 *
+	 * @param array $blocks  Parsed blocks.
+	 * @param bool  $removed Set to true when a block is removed.
+	 *
+	 * @return array
+	 */
+	protected function remove_restricted_blocks( $blocks, &$removed ) {
+		$kept = array();
+
+		foreach ( $blocks as $block ) {
+			if ( ! empty( $block['attrs'] ) && $this->is_restricted( $block['attrs'] ) ) {
+				$removed = true;
+				continue;
+			}
+
+			if ( ! empty( $block['innerBlocks'] ) ) {
+				// innerContent holds a null where each inner block goes, so drop
+				// the placeholder along with the block.
+				$inner_blocks  = array();
+				$inner_content = array();
+				$index         = 0;
+
+				foreach ( $block['innerContent'] as $chunk ) {
+					if ( null !== $chunk ) {
+						$inner_content[] = $chunk;
+						continue;
+					}
+
+					if ( ! isset( $block['innerBlocks'][ $index ] ) ) {
+						continue;
+					}
+
+					$inner = $this->remove_restricted_blocks( array( $block['innerBlocks'][ $index ] ), $removed );
+					$index++;
+
+					if ( $inner ) {
+						$inner_blocks[]  = $inner[0];
+						$inner_content[] = null;
+					}
+				}
+
+				$block['innerBlocks']  = $inner_blocks;
+				$block['innerContent'] = $inner_content;
+			}
+
+			$kept[] = $block;
+		}
+
+		return $kept;
 	}
 
 	/**

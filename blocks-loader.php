@@ -230,7 +230,7 @@ class WPUM_Blocks {
 	public function maybe_restrict_excerpt( $excerpt, $post = null ) {
 		$post = get_post( $post );
 
-		if ( ! $post instanceof WP_Post || '' !== trim( $post->post_excerpt ) ) {
+		if ( empty( $post ) || '' !== trim( $post->post_excerpt ) ) {
 			// A hand-written excerpt is the author's choice.
 			return $excerpt;
 		}

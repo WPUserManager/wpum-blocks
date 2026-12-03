@@ -43,6 +43,10 @@ abstract class AbstractBlock {
 	 * text and attribute values. Script and style contents are left as they are,
 	 * because entities are not decoded there.
 	 *
+	 * The entities are zero-padded because a block can render inside a do_shortcode()
+	 * pass, and unescape_invalid_shortcodes() at the end of that pass turns &#91; and
+	 * &#93; back into brackets. It leaves &#091; and &#093; alone.
+	 *
 	 * @param string $output Block output.
 	 *
 	 * @return string
@@ -55,7 +59,7 @@ abstract class AbstractBlock {
 		$parts = preg_split( '#(<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>)#is', $output, -1, PREG_SPLIT_DELIM_CAPTURE );
 
 		if ( false === $parts ) {
-			return str_replace( array( '[', ']' ), array( '&#91;', '&#93;' ), $output );
+			return str_replace( array( '[', ']' ), array( '&#091;', '&#093;' ), $output );
 		}
 
 		foreach ( $parts as $i => $part ) {
@@ -63,7 +67,7 @@ abstract class AbstractBlock {
 				continue;
 			}
 
-			$parts[ $i ] = str_replace( array( '[', ']' ), array( '&#91;', '&#93;' ), $part );
+			$parts[ $i ] = str_replace( array( '[', ']' ), array( '&#091;', '&#093;' ), $part );
 		}
 
 		return implode( '', $parts );

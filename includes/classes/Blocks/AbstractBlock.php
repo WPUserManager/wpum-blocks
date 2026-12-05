@@ -45,21 +45,23 @@ abstract class AbstractBlock {
 	 *
 	 * The entities are zero-padded because a block can render inside a do_shortcode()
 	 * pass, and unescape_invalid_shortcodes() at the end of that pass turns &#91; and
-	 * &#93; back into brackets. It leaves &#091; and &#093; alone.
+	 * &#93; back into brackets. It leaves &#091; and &#093; alone. Brackets that are
+	 * already entities, such as &#91; in a profile field that esc_html() leaves as it
+	 * is, are rewritten the same way.
 	 *
 	 * @param string $output Block output.
 	 *
 	 * @return string
 	 */
 	public static function escape_shortcode_brackets( $output ) {
-		if ( false === strpos( $output, '[' ) && false === strpos( $output, ']' ) ) {
+		if ( false === strpos( $output, '[' ) && false === strpos( $output, ']' ) && false === strpos( $output, '&' ) ) {
 			return $output;
 		}
 
 		$parts = preg_split( '#(<script\b[^>]*>.*?</script>|<style\b[^>]*>.*?</style>)#is', $output, -1, PREG_SPLIT_DELIM_CAPTURE );
 
 		if ( false === $parts ) {
-			return str_replace( array( '[', ']' ), array( '&#091;', '&#093;' ), $output );
+			return self::encode_shortcode_brackets( $output );
 		}
 
 		foreach ( $parts as $i => $part ) {
@@ -67,10 +69,38 @@ abstract class AbstractBlock {
 				continue;
 			}
 
-			$parts[ $i ] = str_replace( array( '[', ']' ), array( '&#091;', '&#093;' ), $part );
+			$parts[ $i ] = self::encode_shortcode_brackets( $part );
 		}
 
 		return implode( '', $parts );
+	}
+
+	/**
+	 * Writes square brackets, and the character references for them, as &#091; and &#093;.
+	 *
+	 * Covers decimal and hexadecimal references in any case, with any number of leading
+	 * zeros and with or without the closing semicolon, and the named references.
+	 *
+	 * @param string $html HTML without script or style elements.
+	 *
+	 * @return string
+	 */
+	protected static function encode_shortcode_brackets( $html ) {
+		if ( false !== strpos( $html, '&' ) ) {
+			$encoded = preg_replace(
+				array(
+					'/&#(?:0*91(?![0-9])|[xX]0*5[bB](?![0-9a-fA-F]));?|&(?:lsqb|lbrack);/i',
+					'/&#(?:0*93(?![0-9])|[xX]0*5[dD](?![0-9a-fA-F]));?|&(?:rsqb|rbrack);/i',
+				),
+				array( '&#091;', '&#093;' ),
+				$html
+			);
+
+			// Should the pattern fail, stop any numeric reference from being decoded.
+			$html = is_string( $encoded ) ? $encoded : str_replace( '&#', '&amp;#', $html );
+		}
+
+		return str_replace( array( '[', ']' ), array( '&#091;', '&#093;' ), $html );
 	}
 
 	public function register() {

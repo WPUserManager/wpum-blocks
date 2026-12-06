@@ -172,17 +172,22 @@ class WPUM_Blocks {
 			return true;
 		}
 
-		if ( ! empty( $attrs['wpum_restrict_state'] ) && 'in' === $attrs['wpum_restrict_state'] && ! is_user_logged_in() ) {
+		// The user state setting only applies to the state type, or to blocks saved before
+		// there were types. A role or user block can still hold the state chosen before its
+		// type was changed, and the editor no longer shows it.
+		$is_state_type = empty( $attrs['wpum_restrict_type'] ) || 'wpum_restrict_type_state' === $attrs['wpum_restrict_type'];
+
+		if ( $is_state_type && ! empty( $attrs['wpum_restrict_state'] ) && 'in' === $attrs['wpum_restrict_state'] && ! is_user_logged_in() ) {
 			return true;
 		}
 
-		if ( ! empty( $attrs['wpum_restrict_state'] ) && 'out' === $attrs['wpum_restrict_state'] && is_user_logged_in() ) {
+		if ( $is_state_type && ! empty( $attrs['wpum_restrict_state'] ) && 'out' === $attrs['wpum_restrict_state'] && is_user_logged_in() ) {
 			return true;
 		}
 
 		// Logged in and logged out restrictions are checked above. A block whose type is
 		// left at, or saved as, the default state type is otherwise open to everyone.
-		if ( empty( $attrs['wpum_restrict_type'] ) || 'wpum_restrict_type_state' === $attrs['wpum_restrict_type'] ) {
+		if ( $is_state_type ) {
 			return false;
 		}
 
@@ -418,7 +423,9 @@ class WPUM_Blocks {
 			return $instance;
 		}
 
-			if ( ! isset( $instance['wpum_restrict_type'] ) ) {
+		// Logged in and logged out restrictions are checked above. A widget with no type, or
+		// saved as the state type with "Show to all users", is open to everyone, as for blocks.
+		if ( empty( $instance['wpum_restrict_type'] ) || 'wpum_restrict_type_state' === $instance['wpum_restrict_type'] ) {
 			return $instance;
 		}
 

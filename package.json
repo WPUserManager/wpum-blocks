@@ -21,7 +21,7 @@
 		"test:unit": "wp-scripts test-unit-js"
 	},
 	"dependencies": {
-		"@wordpress/scripts": "3.1.0",
+		"@wordpress/scripts": "38.0.1",
 		"axios": "^0.19.0",
 		"lodash": "^4.17.15"
 	},
@@ -31,7 +31,7 @@
 		"file-loader": "^4.2.0",
 		"node-sass": "^4.14.1",
 		"postcss-loader": "^3.0.0",
-		"postcss-preset-env": "^6.7.0",
+		"postcss-preset-env": "^11.6.3",
 		"sass-loader": "^8.0.0",
 		"webpack": "^4.41.2",
 		"webpack-cli": "^3.3.9"
